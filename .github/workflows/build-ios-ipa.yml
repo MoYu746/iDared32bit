@@ -1,0 +1,89 @@
+name: Build iOS IPA (v1.6.1)
+
+on:
+  push:
+    branches: [ "build-v1.6.1-ipa" ]
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Show Xcode and Rust environment
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
+          rustc --version
+          cargo --version
+
+      - name: Install Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Download CMake 3.31.6 (compatible with vendored SDL2)
+        run: |
+          curl -fsSL -O "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-macos-universal.tar.gz"
+          mkdir -p vendor/cmake-tmp
+          tar xzf cmake-3.31.6-macos-universal.tar.gz -C vendor/cmake-tmp
+          mv vendor/cmake-tmp/cmake-3.31.6-macos-universal/CMake.app/Contents vendor/cmake
+          rm -rf vendor/cmake-tmp cmake-3.31.6-macos-universal.tar.gz
+          echo "${GITHUB_WORKSPACE}/vendor/cmake/bin" >> "$GITHUB_PATH"
+          echo "CMAKE=${GITHUB_WORKSPACE}/vendor/cmake/bin/cmake" >> "$GITHUB_ENV"
+          "${GITHUB_WORKSPACE}/vendor/cmake/bin/cmake" --version
+
+      - name: Build unsigned iOS Release app with Xcode
+        working-directory: iphone
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project iDared32bit.xcodeproj \
+            -scheme "iDared 32bit" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath ../build/DerivedData \
+            CMAKE="${GITHUB_WORKSPACE}/vendor/cmake/bin/cmake" \
+            CMAKE_POLICY_VERSION_MINIMUM="3.5" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package and verify IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/iDared 32bit.app"
+          test -d "$APP_PATH"
+          echo "=== Bundle contents ==="
+          ls -la "$APP_PATH"
+          echo "=== Executable info ==="
+          file "$APP_PATH/iDared 32bit"
+          lipo -info "$APP_PATH/iDared 32bit"
+          otool -L "$APP_PATH/iDared 32bit"
+          echo "=== Info.plist ==="
+          plutil -p "$APP_PATH/Info.plist"
+
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../iDared32bit-v1.6.1-unsigned.ipa Payload)
+          ls -lh build/iDared32bit-v1.6.1-unsigned.ipa
+          shasum -a 256 build/iDared32bit-v1.6.1-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iDared32bit-v1.6.1-unsigned-ipa
+          path: build/iDared32bit-v1.6.1-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
