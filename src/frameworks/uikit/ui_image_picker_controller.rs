@@ -6,7 +6,7 @@
 //! `UIImagePickerController`
 
 use crate::frameworks::foundation::NSInteger;
-use crate::objc::{id, objc_classes, ClassExports};
+use crate::objc::{id, nil, objc_classes, ClassExports};
 
 type UIImagePickerControllerSourceType = NSInteger;
 
@@ -26,6 +26,42 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (())setDelegate:(id)_delegate {
     // TODO
+}
+- (id)delegate {
+    nil
+}
+
+- (())setSourceType:(UIImagePickerControllerSourceType)source_type {
+    log_dbg!(
+        "TODO: [(UIImagePickerController*){:?} setSourceType:{}]",
+        this,
+        source_type
+    );
+}
+- (UIImagePickerControllerSourceType)sourceType {
+    0 // UIImagePickerControllerSourceTypePhotoLibrary
+}
+
+- (())setAllowsImageEditing:(bool)allows {
+    log_dbg!(
+        "TODO: [(UIImagePickerController*){:?} setAllowsImageEditing:{}]",
+        this,
+        allows
+    );
+}
+- (bool)allowsImageEditing {
+    false
+}
+
+- (())setAllowsEditing:(bool)allows {
+    log_dbg!(
+        "TODO: [(UIImagePickerController*){:?} setAllowsEditing:{}]",
+        this,
+        allows
+    );
+}
+- (bool)allowsEditing {
+    false
 }
 
 @end

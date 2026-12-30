@@ -10,6 +10,8 @@
 
 mod path_algorithms;
 
+use super::ns_error::NSFileWriteUnknownError;
+use super::ns_file_manager::set_file_error;
 use super::ns_keyed_archiver::set_value_to_encode_for_current_key;
 use super::{ns_array, ns_keyed_unarchiver};
 use super::{
@@ -1549,7 +1551,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     // TODO: write extended attributes about text encoding
     let success: bool = msg![env; data writeToFile:path atomically:use_aux_file];
     if !success && !error.is_null() {
-        todo!(); // TODO: create an NSError if requested
+        set_file_error(env, error, NSFileWriteUnknownError);
     }
     success
 }

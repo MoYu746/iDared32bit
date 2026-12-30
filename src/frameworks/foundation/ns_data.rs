@@ -5,7 +5,7 @@
  */
 //! `NSData` and `NSMutableData`.
 
-use super::ns_error::NSFileWriteUnknownError;
+use super::ns_error::{NSFileReadUnknownError, NSFileWriteUnknownError};
 use super::ns_file_manager::set_file_error;
 use super::ns_string::{from_rust_string, to_rust_string};
 use super::{NSRange, NSUInteger};
@@ -87,6 +87,14 @@ pub const CLASSES: ClassExports = objc_classes! {
     autorelease(env, new)
 }
 
++ (id)dataWithContentsOfURL:(id)url
+                    options:(NSUInteger)options
+                      error:(MutPtr<id>)error {
+    let new: id = msg![env; this alloc];
+    let new: id = msg![env; new initWithContentsOfURL:url options:options error:error];
+    autorelease(env, new)
+}
+
 + (id)dataWithData:(id)data {
     let new: id = msg![env; this alloc];
     let new: id = msg![env; new initWithData:data];
@@ -130,6 +138,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (id)initWithContentsOfURL:(id)url { // NSURL *
+    if url == nil {
+        release(env, this);
+        return nil;
+    }
     if msg![env; url isFileURL] {
         let ns_path: id = msg![env; url path];
         let path = to_rust_string(env, ns_path);
@@ -138,11 +150,20 @@ pub const CLASSES: ClassExports = objc_classes! {
     } else {
         let absolute_str: id = msg![env; url absoluteString];
         let path = to_rust_string(env, absolute_str);
-        assert!(path.starts_with("http"));
         log!("TODO: ignoring [(NSData*){:?} initWithContentsOfURL:{:?}]", this, path);
         release(env, this);
         nil
     }
+}
+
+- (id)initWithContentsOfURL:(id)url // NSURL *
+                    options:(NSUInteger)_options
+                      error:(MutPtr<id>)error { // NSError **
+    let res: id = msg![env; this initWithContentsOfURL:url];
+    if res == nil {
+        set_file_error(env, error, NSFileReadUnknownError);
+    }
+    res
 }
 
 - (id)initWithContentsOfFile:(id)path {

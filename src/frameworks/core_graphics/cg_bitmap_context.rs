@@ -155,17 +155,19 @@ pub fn CGBitmapContextCreateImage(env: &mut Environment, context: CGContextRef) 
     let CGContextSubclass::CGBitmapContext(bitmap_data) = host_obj.subclass;
     assert!(
         bitmap_data.bits_per_component == 8
-            && bitmap_data.color_space == kCGColorSpaceGenericRGB
             && matches!(
-                bitmap_data.alpha_info,
-                kCGImageAlphaNoneSkipLast
-                    | kCGImageAlphaPremultipliedLast
-                    | kCGImageAlphaNoneSkipFirst
-                    | kCGImageAlphaPremultipliedFirst
+                bitmap_data.color_space,
+                kCGColorSpaceGenericRGB | kCGColorSpaceGenericGray
             )
     );
-    // Convert to RGBA.
+    // Convert to premultiplied RGBA.
+    let bpp = bytes_per_pixel(&bitmap_data) as usize;
     let (r, g, b, a) = pixel_offsets(&bitmap_data);
+    let straight = matches!(
+        bitmap_data.alpha_info,
+        kCGImageAlphaFirst | kCGImageAlphaLast
+    );
+    let alpha_only = bitmap_data.alpha_info == kCGImageAlphaOnly;
     let row_bytes = env.mem.bytes_at(
         bitmap_data.data.cast(),
         bitmap_data.bytes_per_row * bitmap_data.height,
@@ -173,8 +175,20 @@ pub fn CGBitmapContextCreateImage(env: &mut Environment, context: CGContextRef) 
     let mut pixels = Vec::with_capacity((bitmap_data.width * bitmap_data.height * 4) as usize);
     // A 0x0 context has no rows (and may have 0 bytes per row).
     for row in row_bytes.chunks(bitmap_data.bytes_per_row.max(1) as usize) {
-        for pixel in row[..(bitmap_data.width * 4) as usize].chunks(4) {
-            pixels.extend([pixel[r], pixel[g], pixel[b], a.map_or(255, |a| pixel[a])]);
+        for pixel in row[..(bitmap_data.width as usize * bpp)].chunks(bpp) {
+            if alpha_only {
+                pixels.extend([0, 0, 0, pixel[0]]);
+            } else {
+                let alpha = a.map_or(255, |a| pixel[a]);
+                let pm = |c: u8| {
+                    if straight {
+                        ((c as u32 * alpha as u32 + 127) / 255) as u8
+                    } else {
+                        c
+                    }
+                };
+                pixels.extend([pm(pixel[r]), pm(pixel[g]), pm(pixel[b]), alpha]);
+            }
         }
     }
     cg_image::from_image(

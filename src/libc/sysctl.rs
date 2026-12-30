@@ -31,6 +31,7 @@ const KERN_OSRELEASE: i32 = 2;
 const KERN_OSREV: i32 = 3;
 const KERN_VERSION: i32 = 4;
 const KERN_HOSTNAME: i32 = 10;
+const KERN_CLOCKRATE: i32 = 12;
 const KERN_PROC: i32 = 14;
 const KERN_BOOTTIME: i32 = 21;
 const KERN_OSVERSION: i32 = 65;
@@ -77,7 +78,7 @@ enum SysCtlNamePath {
 // Clippy complains about the type.
 // Below values corresponds to the original iPhone.
 // Reference https://www.mail-archive.com/misc@openbsd.org/msg80988.html
-static SYSCTL_VALUES: [(SysCtlNamePath, &str, SysInfoType); 30] = [
+static SYSCTL_VALUES: [(SysCtlNamePath, &str, SysInfoType); 31] = [
     // Generic CPU, I/O
     (SysCtlNamePath::Length2(CTL_HW, HW_MACHINE), "hw.machine", SysInfoType::String(b"iPhone1,1")),
     (SysCtlNamePath::Length2(CTL_HW, HW_MODEL), "hw.model", SysInfoType::String(b"M68AP")),
@@ -111,6 +112,8 @@ static SYSCTL_VALUES: [(SysCtlNamePath, &str, SysInfoType); 30] = [
     (SysCtlNamePath::Length2(CTL_KERN, KERN_OSRELEASE), "kern.osrelease", SysInfoType::String(b"10.0.0d3")),
     (SysCtlNamePath::Length2(CTL_KERN, KERN_OSREV), "kern.osrevision", SysInfoType::String(b"199506")),
     (SysCtlNamePath::Length2(CTL_KERN, KERN_HOSTNAME), "kern.hostname", SysInfoType::String(b"iPhone")),
+    // struct clockinfo { hz, tick, tickadj, stathz, profhz }
+    (SysCtlNamePath::Length2(CTL_KERN, KERN_CLOCKRATE), "kern.clockrate", SysInfoType::I32Array(&[100, 10000, 0, 100, 100])),
     (SysCtlNamePath::Length2(CTL_KERN, KERN_VERSION), "kern.version", SysInfoType::String(b"Darwin Kernel Version 10.0.0d3: Wed May 13 22:11:58 PDT 2009; root:xnu-1357.2.89~4/RELEASE_ARM_S5L8900X")),
     (SysCtlNamePath::Length2(CTL_KERN, KERN_OSVERSION), "kern.osversion", SysInfoType::String(b"7A341")),
     // Last 0 here is an unnamed placeholder
@@ -175,6 +178,7 @@ enum SysInfoType {
     String(&'static [u8]),
     Int32(i32),
     Int64(i64),
+    I32Array(&'static [i32]),
     U64Array(&'static [u64]),
     /// A name the hardware doesn't have, giving EINVAL.
     NotPresent,
@@ -436,6 +440,7 @@ where
         SysInfoType::String(str) => str.len() as GuestUSize + 1,
         SysInfoType::Int32(_) => guest_size_of::<i32>(),
         SysInfoType::Int64(_) => guest_size_of::<i64>(),
+        SysInfoType::I32Array(nums) => nums.len() as GuestUSize * 4,
         SysInfoType::U64Array(nums) => nums.len() as GuestUSize * 8,
         _ => unimplemented!(),
     };
@@ -462,6 +467,11 @@ where
         }
         SysInfoType::Int64(num) => {
             env.mem.write(oldp.cast(), num);
+        }
+        SysInfoType::I32Array(nums) => {
+            for (i, &num) in nums.iter().enumerate() {
+                env.mem.write(oldp.cast::<i32>() + i as GuestUSize, num);
+            }
         }
         SysInfoType::U64Array(nums) => {
             for (i, &num) in nums.iter().enumerate() {

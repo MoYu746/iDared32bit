@@ -6,7 +6,7 @@
 //! The `NSScanner` class.
 
 use crate::frameworks::foundation::ns_string::{from_u16_vec, get_static_str, to_rust_string};
-use crate::frameworks::foundation::{unichar, NSNotFound, NSRange, NSUInteger};
+use crate::frameworks::foundation::{unichar, NSInteger, NSNotFound, NSRange, NSUInteger};
 use crate::mem::MutPtr;
 use crate::objc::{
     autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject,
@@ -279,6 +279,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 
     *env.objc.borrow_mut::<NSScannerHostObject>(this) = NSScannerHostObject { to_be_skipped, string, len, pos: pos + cutoff as NSUInteger };
     true
+}
+
+- (bool)scanInteger:(MutPtr<NSInteger>)result {
+    msg![env; this scanInt:result]
 }
 
 - (bool)scanFloat:(MutPtr<f32>)result {

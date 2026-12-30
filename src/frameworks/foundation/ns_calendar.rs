@@ -160,6 +160,8 @@ struct NSCalendarHostObject {
     identifier: id,
     /// `NSTimeZone*`
     time_zone: id,
+    /// 1 is Sunday (default in Gregorian calendar).
+    first_weekday: NSUInteger,
 }
 impl HostObject for NSCalendarHostObject {}
 
@@ -173,6 +175,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     let host_object = NSCalendarHostObject {
         identifier: nil,
         time_zone: nil,
+        first_weekday: 1,
     };
     env.objc.alloc_object(this, Box::new(host_object), &mut env.mem)
 }
@@ -202,7 +205,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())dealloc {
-    let &NSCalendarHostObject { identifier, time_zone } = env.objc.borrow(this);
+    let &NSCalendarHostObject { identifier, time_zone, .. } = env.objc.borrow(this);
     release(env, identifier);
     release(env, time_zone);
     env.objc.dealloc_object(this, &mut env.mem)
@@ -210,6 +213,13 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)calendarIdentifier {
     env.objc.borrow::<NSCalendarHostObject>(this).identifier
+}
+
+- (NSUInteger)firstWeekday {
+    env.objc.borrow::<NSCalendarHostObject>(this).first_weekday
+}
+- (())setFirstWeekday:(NSUInteger)weekday {
+    env.objc.borrow_mut::<NSCalendarHostObject>(this).first_weekday = weekday;
 }
 
 - (id)timeZone {
@@ -226,6 +236,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)components:(NSCalendarUnit)units fromDate:(id)date { // NSDate*
     let fields = to_fields(local_time(env, this, date));
+    let first_weekday = env.objc.borrow::<NSCalendarHostObject>(this).first_weekday;
     let components: id = msg_class![env; NSDateComponents new];
     let c = env.objc.borrow_mut::<NSDateComponentsHostObject>(components);
     let set = |unit, value: i64, field: &mut NSInteger| {
@@ -245,7 +256,12 @@ pub const CLASSES: ClassExports = objc_classes! {
     // Which of this weekday in the month it is (the 2nd Tuesday, say).
     set(NSWeekdayOrdinalCalendarUnit, (fields.day - 1) / 7 + 1, &mut c.weekday_ordinal);
     if units & NSWeekCalendarUnit != 0 {
-        log!("TODO: NSWeekCalendarUnit, left undefined");
+        let first = (first_weekday.max(1) as i64 - 1).rem_euclid(7) + 1;
+        let jan1_days = days_from_civil(fields.year, 1, 1);
+        let day_of_year = days_from_civil(fields.year, fields.month, fields.day) - jan1_days;
+        let jan1_weekday = (jan1_days + 4).rem_euclid(7) + 1;
+        let offset = (jan1_weekday - first).rem_euclid(7);
+        c.week = ((day_of_year + offset) / 7 + 1) as NSInteger;
     }
     autorelease(env, components)
 }

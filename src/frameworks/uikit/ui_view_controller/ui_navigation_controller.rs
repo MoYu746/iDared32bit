@@ -361,6 +361,14 @@ pub const CLASSES: ClassExports = objc_classes! {
     }
 }
 
+- (id)visibleViewController {
+    let modal: id = msg![env; this modalViewController];
+    if modal != nil {
+        return modal;
+    }
+    msg![env; this topViewController]
+}
+
 // Before iOS 6, a navigation controller rotates as its top view controller
 // allows.
 - (bool)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation {

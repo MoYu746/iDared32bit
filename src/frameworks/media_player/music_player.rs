@@ -7,8 +7,12 @@
 
 use crate::{
     dyld::{ConstantExports, HostConstant},
+    frameworks::foundation::NSInteger,
     objc::{id, nil, objc_classes, ClassExports},
 };
+
+type MPMusicPlaybackState = NSInteger;
+const MPMusicPlaybackStateStopped: MPMusicPlaybackState = 0;
 
 pub const MPMusicPlayerControllerNowPlayingItemDidChangeNotification: &str =
     "MPMusicPlayerControllerNowPlayingItemDidChangeNotification";
@@ -48,6 +52,23 @@ pub const CLASSES: ClassExports = objc_classes! {
     );
     nil
 }
+
+- (id)nowPlayingItem {
+    nil
+}
+
+- (MPMusicPlaybackState)playbackState {
+    MPMusicPlaybackStateStopped
+}
+
+- (())setQueueWithQuery:(id)_query {}
+- (())setQueueWithItemCollection:(id)_item_collection {}
+- (())play {}
+- (())pause {}
+- (())stop {}
+- (())skipToNextItem {}
+- (())skipToBeginning {}
+- (())skipToPreviousItem {}
 
 @end
 

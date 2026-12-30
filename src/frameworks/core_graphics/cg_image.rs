@@ -496,6 +496,61 @@ fn CGImageCreateWithImageInRect(
     from_image(env, new_img)
 }
 
+fn CGImageCreateWithMask(
+    env: &mut Environment,
+    image: CGImageRef,
+    mask: CGImageRef,
+) -> CGImageRef {
+    if image.is_null() {
+        return nil;
+    }
+    if mask.is_null() {
+        return CGImageCreateCopy(env, image);
+    }
+    refresh(env, image);
+    refresh(env, mask);
+
+    let (img_w, img_h) = borrow_image(&env.objc, image).dimensions();
+    let (mask_w, mask_h) = borrow_image(&env.objc, mask).dimensions();
+    let mask_is_image_mask = is_mask(&env.objc, mask);
+    let img_pixels = borrow_image(&env.objc, image).pixels().to_vec();
+    let mask_pixels = borrow_image(&env.objc, mask).pixels().to_vec();
+
+    if img_w == 0 || img_h == 0 || mask_w == 0 || mask_h == 0 {
+        return from_image(env, Image::from_pixel_vec(img_pixels, (img_w, img_h)));
+    }
+
+    let mut new_pixels = Vec::with_capacity((img_w * img_h * 4) as usize);
+    for y in 0..img_h {
+        let my = ((y as u64 * mask_h as u64) / img_h as u64) as u32;
+        for x in 0..img_w {
+            let mx = ((x as u64 * mask_w as u64) / img_w as u64) as u32;
+            let m_idx = ((my * mask_w + mx) * 4) as usize;
+            let factor = if mask_is_image_mask {
+                // CGImageMaskCreate stores the painted amount in alpha.
+                mask_pixels[m_idx + 3] as u32
+            } else {
+                // A regular (typically grayscale) image used as a mask: white
+                // (255) paints, black (0) masks out.
+                let mr = mask_pixels[m_idx] as u32;
+                let mg = mask_pixels[m_idx + 1] as u32;
+                let mb = mask_pixels[m_idx + 2] as u32;
+                (77 * mr + 150 * mg + 29 * mb + 128) >> 8
+            };
+            let idx = ((y * img_w + x) * 4) as usize;
+            let scale = |c: u8| ((c as u32 * factor + 127) / 255) as u8;
+            new_pixels.extend_from_slice(&[
+                scale(img_pixels[idx]),
+                scale(img_pixels[idx + 1]),
+                scale(img_pixels[idx + 2]),
+                scale(img_pixels[idx + 3]),
+            ]);
+        }
+    }
+
+    from_image(env, Image::from_pixel_vec(new_pixels, (img_w, img_h)))
+}
+
 pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(CGImageRelease(_)),
     export_c_func!(CGImageRetain(_)),
@@ -514,4 +569,5 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(CGImageGetDataProvider(_)),
     export_c_func!(CGImageGetBitsPerComponent(_)),
     export_c_func!(CGImageCreateWithImageInRect(_, _)),
+    export_c_func!(CGImageCreateWithMask(_, _)),
 ];

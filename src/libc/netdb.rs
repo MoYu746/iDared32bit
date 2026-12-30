@@ -13,6 +13,8 @@ use crate::Environment;
 
 const AI_PASSIVE: i32 = 0x1;
 
+pub const IPPROTO_IP: i32 = 0;
+pub const IPPROTO_ICMP: i32 = 1;
 pub const IPPROTO_TCP: i32 = 6;
 pub const IPPROTO_UDP: i32 = 17;
 
@@ -28,6 +30,9 @@ pub struct State {
     /// Static storage for `gethostbyname`'s result, which the next call may
     /// overwrite: the [hostent] and what it points to.
     hostent_tmp: Option<MutPtr<u8>>,
+    /// Static storage for `getprotobyname`'s result, which the next call may
+    /// overwrite: the [protoent] and what it points to.
+    protoent_tmp: Option<MutPtr<u8>>,
     /// The guest's `h_errno`, once the app has linked it.
     h_errno: Option<MutPtr<i32>>,
 }
@@ -187,6 +192,54 @@ fn gethostent(env: &mut Environment) -> MutPtr<hostent> {
     Ptr::null()
 }
 
+#[repr(C, packed)]
+#[allow(non_camel_case_types)]
+struct protoent {
+    p_name: MutPtr<u8>,
+    p_aliases: MutPtr<MutPtr<u8>>,
+    p_proto: i32,
+}
+unsafe impl SafeRead for protoent {}
+
+fn getprotobyname(env: &mut Environment, name: ConstPtr<u8>) -> MutPtr<protoent> {
+    if name.is_null() {
+        return Ptr::null();
+    }
+    let name_str = env.mem.cstr_at_utf8(name).unwrap();
+    let (canonical, proto) = match name_str.to_ascii_lowercase().as_str() {
+        "ip" => ("ip", IPPROTO_IP),
+        "icmp" => ("icmp", IPPROTO_ICMP),
+        "tcp" => ("tcp", IPPROTO_TCP),
+        "udp" => ("udp", IPPROTO_UDP),
+        _ => {
+            log!("TODO: getprotobyname({:?} \"{}\") => NULL", name, name_str);
+            return Ptr::null();
+        }
+    };
+
+    // The protoent (12 bytes), aliases (4 bytes, just NULL), and canonical name.
+    const SIZE: u32 = 12 + 4 + 16;
+    let base = *env
+        .libc_state
+        .netdb
+        .protoent_tmp
+        .get_or_insert_with(|| env.mem.alloc(SIZE).cast());
+    let aliases: MutPtr<MutPtr<u8>> = (base + 12).cast();
+    let p_name = base + 16;
+    env.mem.write(aliases, Ptr::null());
+    let name_bytes = env.mem.bytes_at_mut(p_name, 16);
+    name_bytes.fill(0);
+    name_bytes[..canonical.len()].copy_from_slice(canonical.as_bytes());
+    let entry = protoent {
+        p_name,
+        p_aliases: aliases,
+        p_proto: proto,
+    };
+    let entry_ptr: MutPtr<protoent> = base.cast();
+    env.mem.write(entry_ptr, entry);
+    entry_ptr
+}
+
 pub const CONSTANTS: ConstantExports = &[(
     "_h_errno",
     HostConstant::Custom(|env| {
@@ -201,4 +254,5 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(freeaddrinfo(_)),
     export_c_func!(gethostbyname(_)),
     export_c_func!(gethostent()),
+    export_c_func!(getprotobyname(_)),
 ];

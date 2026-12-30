@@ -28,7 +28,12 @@ pub const DYLIB: crate::dyld::HostDylib = crate::dyld::HostDylib {
         media_playlist::CLASSES,
         media_query::CLASSES,
     ],
-    constant_exports: &[movie_player::CONSTANTS, music_player::CONSTANTS],
+    constant_exports: &[
+        movie_player::CONSTANTS,
+        music_player::CONSTANTS,
+        media_entity::CONSTANTS,
+        media_playlist::CONSTANTS,
+    ],
     function_exports: &[],
 };
 

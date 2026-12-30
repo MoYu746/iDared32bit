@@ -5,14 +5,59 @@
  */
 //! `MPMediaPickerController`.
 
-use crate::objc::{objc_classes, ClassExports};
+use crate::frameworks::foundation::NSUInteger;
+use crate::objc::{id, msg, nil, objc_classes, ClassExports};
+
+type MPMediaType = NSUInteger;
 
 pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
 
 @implementation MPMediaPickerController: UIViewController
-// TODO
+
+- (id)initWithMediaTypes:(MPMediaType)media_types {
+    log!(
+        "TODO: [(MPMediaPickerController*){:?} initWithMediaTypes:{}]",
+        this,
+        media_types
+    );
+    msg![env; this init]
+}
+
+- (())setDelegate:(id)delegate {
+    log_dbg!(
+        "TODO: [(MPMediaPickerController*){:?} setDelegate:{:?}]",
+        this,
+        delegate
+    );
+}
+- (id)delegate {
+    nil
+}
+
+- (())setAllowsPickingMultipleItems:(bool)allows {
+    log_dbg!(
+        "TODO: [(MPMediaPickerController*){:?} setAllowsPickingMultipleItems:{}]",
+        this,
+        allows
+    );
+}
+- (bool)allowsPickingMultipleItems {
+    false
+}
+
+- (())setPrompt:(id)prompt {
+    log_dbg!(
+        "TODO: [(MPMediaPickerController*){:?} setPrompt:{:?}]",
+        this,
+        prompt
+    );
+}
+- (id)prompt {
+    nil
+}
+
 @end
 
 };
