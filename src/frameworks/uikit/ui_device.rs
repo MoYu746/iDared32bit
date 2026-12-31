@@ -15,12 +15,12 @@ use crate::objc::{
     id, msg, objc_classes, todo_objc_setter, ClassExports, NSZonePtr, TrivialHostObject,
 };
 use crate::window::{get_battery_status, BatteryState, DeviceFamily, DeviceOrientation};
+use std::time::{Duration, Instant};
 
 pub const UIDeviceOrientationDidChangeNotification: &str =
     "UIDeviceOrientationDidChangeNotification";
 
 pub type UIDeviceOrientation = NSInteger;
-#[allow(dead_code)]
 pub const UIDeviceOrientationUnknown: UIDeviceOrientation = 0;
 pub const UIDeviceOrientationPortrait: UIDeviceOrientation = 1;
 pub const UIDeviceOrientationPortraitUpsideDown: UIDeviceOrientation = 2;
@@ -43,14 +43,24 @@ const UIUserInterfaceIdiomUnspecified: UIUserInterfaceIdiom = -1;
 const UIUserInterfaceIdiomPhone: UIUserInterfaceIdiom = 0;
 const UIUserInterfaceIdiomPad: UIUserInterfaceIdiom = 1;
 
+#[derive(Clone, Copy, Debug)]
+enum PendingOrientationNotification {
+    /// Scheduled, waiting for the main run loop to arm the delivery deadline.
+    Armed,
+    /// Ready to fire once `Instant::now() >= due`.
+    DueAt(Instant),
+}
+
 #[derive(Default)]
 pub struct State {
     current_device: Option<id>,
-    is_generating_device_orientation_notifications: bool,
+    generating_device_orientation_notifications_count: usize,
+    orientation_explicitly_set: bool,
+    pending_orientation_notification: Option<PendingOrientationNotification>,
 }
 impl State {
     pub fn is_generating_device_orientation_notifications(&self) -> bool {
-        self.is_generating_device_orientation_notifications
+        self.generating_device_orientation_notifications_count > 0
     }
 }
 
@@ -77,14 +87,34 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (())beginGeneratingDeviceOrientationNotifications {
     log_dbg!("[UIDevice beginGeneratingDeviceOrientationNotifications]");
-    env.framework_state.uikit.ui_device.is_generating_device_orientation_notifications = true;
+    let state = &mut env.framework_state.uikit.ui_device;
+    let was_generating = state.is_generating_device_orientation_notifications();
+    state.generating_device_orientation_notifications_count += 1;
+    if !was_generating {
+        // Seed an initial orientation notification asynchronously on the main
+        // run loop (matching real iOS hardware sensor delivery). Apps like
+        // "Dead Space" wait for this initial notification to set up their
+        // window/views, while delivering it asynchronously avoids firing
+        // before the app finishes startup or runs its first timer.
+        state.pending_orientation_notification = Some(PendingOrientationNotification::Armed);
+    }
 }
 - (())endGeneratingDeviceOrientationNotifications {
     log_dbg!("[UIDevice endGeneratingDeviceOrientationNotifications]");
-    env.framework_state.uikit.ui_device.is_generating_device_orientation_notifications = false;
+    let state = &mut env.framework_state.uikit.ui_device;
+    state.generating_device_orientation_notifications_count = state
+        .generating_device_orientation_notifications_count
+        .saturating_sub(1);
+    if !state.is_generating_device_orientation_notifications() {
+        state.pending_orientation_notification = None;
+    }
 }
 - (bool)isGeneratingDeviceOrientationNotifications {
-    let res = env.framework_state.uikit.ui_device.is_generating_device_orientation_notifications;
+    let res = env
+        .framework_state
+        .uikit
+        .ui_device
+        .is_generating_device_orientation_notifications();
     log_dbg!("[UIDevice isGeneratingDeviceOrientationNotifications] -> {}", res);
     res
 }
@@ -130,6 +160,20 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (UIDeviceOrientation)orientation {
+    // Per Apple's UIKit documentation, UIDevice.orientation returns
+    // UIDeviceOrientationUnknown unless device orientation notifications have
+    // been enabled (or orientation was explicitly set via private setOrientation:).
+    // Games such as Gameloft's Bai engine (e.g. Fishing Kings) poll
+    // [UIDevice currentDevice].orientation inside drawView/layoutSubviews
+    // before their 3D engine initializes and only call
+    // beginGeneratingDeviceOrientationNotifications after initialization;
+    // returning a landscape orientation too early causes a null-pointer crash.
+    let state = &env.framework_state.uikit.ui_device;
+    if !state.is_generating_device_orientation_notifications()
+        && !state.orientation_explicitly_set
+    {
+        return UIDeviceOrientationUnknown;
+    }
     match env.window().current_rotation() {
         DeviceOrientation::Portrait => UIDeviceOrientationPortrait,
         DeviceOrientation::PortraitUpsideDown => UIDeviceOrientationPortraitUpsideDown,
@@ -139,6 +183,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 - (())setOrientation:(UIDeviceOrientation)orientation {
     let prev_orientation = env.window().current_rotation();
+    env.framework_state.uikit.ui_device.orientation_explicitly_set = true;
     env.on_parent_stack_in_coroutine(|window, _| {window.rotate_device(match orientation {
         UIDeviceOrientationPortrait => DeviceOrientation::Portrait,
         UIDeviceOrientationPortraitUpsideDown => DeviceOrientation::PortraitUpsideDown,
@@ -147,7 +192,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         _ => unimplemented!("Orientation {} not handled yet", orientation),
     })});
     if prev_orientation != env.window().current_rotation() {
-        generate_device_orientation_notification(env);
+        schedule_device_orientation_notification(env);
     }
 }
 
@@ -203,7 +248,50 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 };
 
+pub fn schedule_device_orientation_notification(env: &mut Environment) {
+    let state = &mut env.framework_state.uikit.ui_device;
+    if state.is_generating_device_orientation_notifications() {
+        state.pending_orientation_notification = Some(PendingOrientationNotification::Armed);
+    }
+}
+
+pub fn handle_orientation_notifications(env: &mut Environment) -> Option<Instant> {
+    const ORIENTATION_NOTIFICATION_DELAY: Duration = Duration::from_millis(50);
+
+    let state = &mut env.framework_state.uikit.ui_device;
+    if !state.is_generating_device_orientation_notifications() {
+        state.pending_orientation_notification = None;
+        return None;
+    }
+
+    match state.pending_orientation_notification {
+        None => None,
+        Some(PendingOrientationNotification::Armed) => {
+            let due = Instant::now() + ORIENTATION_NOTIFICATION_DELAY;
+            state.pending_orientation_notification =
+                Some(PendingOrientationNotification::DueAt(due));
+            Some(due)
+        }
+        Some(PendingOrientationNotification::DueAt(due)) => {
+            if Instant::now() < due {
+                return Some(due);
+            }
+            state.pending_orientation_notification = None;
+            generate_device_orientation_notification(env);
+            None
+        }
+    }
+}
+
 pub fn generate_device_orientation_notification(env: &mut Environment) {
+    if !env
+        .framework_state
+        .uikit
+        .ui_device
+        .is_generating_device_orientation_notifications()
+    {
+        return;
+    }
     let center: id = msg_class![env; NSNotificationCenter defaultCenter];
     let name = get_static_str(env, UIDeviceOrientationDidChangeNotification);
     let device: id = msg_class![env; UIDevice currentDevice];

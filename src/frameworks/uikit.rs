@@ -234,8 +234,9 @@ pub fn handle_events(env: &mut Environment) -> Option<Instant> {
 
     let touch_due = ui_touch::handle_delayed_touches(env);
     let accelerometer_due = ui_accelerometer::handle_accelerometer(env);
-    match (touch_due, accelerometer_due) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    let orientation_due = ui_device::handle_orientation_notifications(env);
+    [touch_due, accelerometer_due, orientation_due]
+        .into_iter()
+        .flatten()
+        .min()
 }
